@@ -473,10 +473,13 @@ C++ 구조:
 struct Posting {
     DocumentId documentId;
     uint32_t termFrequency;
-    std::vector<uint32_t> lines;
+    std::span<const uint32_t> lines;  // PostingList가 소유한 줄 번호 배열의 일부
 };
 
-using PostingList = std::vector<Posting>;
+class PostingList {
+    std::vector<Entry> entries_;  // 문서별 documentId, termFrequency, 줄 번호 끝 위치
+    std::vector<uint32_t> lines_;  // 모든 Posting의 줄 번호를 문서 순서대로 이어 저장
+};
 
 std::unordered_map<
     std::string,
@@ -485,6 +488,7 @@ std::unordered_map<
 ```
 
 각 Token이 Index의 Key가 되고, 해당 Token이 등장한 문서의 Posting List가 값이 된다.
+Posting마다 줄 번호 벡터를 따로 할당하지 않으므로 문서가 많아 Posting이 늘어도 메모리가 줄 번호 수에 가깝게 유지된다.
 
 * `termFrequency`는 그 문서에서 토큰이 나온 횟수이다. 저장 필드는 유지하며 현재 파일순 검색은 순위 계산에 사용하지 않는다.
 * `lines`는 토큰이 나온 서로 다른 원본 줄 번호이다. Snippet이 보여 줄 줄의 출처이다.

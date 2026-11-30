@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -20,20 +21,20 @@ namespace {
 // Merge sorted posting lines without copying their contents. Positions advance together
 // for duplicate numbers, including a row that matches several distinct query terms.
 struct LineCursor {
-    std::vector<const std::vector<std::uint32_t>*> lists;
+    std::vector<std::span<const std::uint32_t>> lists;
     std::vector<std::size_t> positions;
 
     std::uint32_t next() {
         std::uint32_t number = 0;
         for (std::size_t i = 0; i < lists.size(); ++i) {
-            if (positions[i] < lists[i]->size()) {
-                const auto candidate = (*lists[i])[positions[i]];
+            if (positions[i] < lists[i].size()) {
+                const auto candidate = lists[i][positions[i]];
                 if (number == 0 || candidate < number) number = candidate;
             }
         }
         if (number != 0) {
             for (std::size_t i = 0; i < lists.size(); ++i) {
-                if (positions[i] < lists[i]->size() && (*lists[i])[positions[i]] == number) {
+                if (positions[i] < lists[i].size() && lists[i][positions[i]] == number) {
                     ++positions[i];
                 }
             }
@@ -145,8 +146,8 @@ void SearchApplication::startSearch(const std::string& text) {
             if (!list) continue;
             const auto posting = std::lower_bound(list->begin(), list->end(), document->id,
                 [](const Posting& item, DocumentId id) { return item.documentId < id; });
-            if (posting != list->end() && posting->documentId == document->id) {
-                file.cursor.lists.push_back(&posting->lines);
+            if (posting != list->end() && (*posting).documentId == document->id) {
+                file.cursor.lists.push_back((*posting).lines);
                 file.cursor.positions.push_back(0);
             }
         }

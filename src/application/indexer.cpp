@@ -21,7 +21,7 @@ TokenizeStats applyIndexWork(IndexWork& work,
     for (const DocumentId documentId : work.removed) {
         index.removeDocument(documentId);
     }
-    index.merge(pending);
+    index.merge(std::move(pending));
     return stats;
 }
 

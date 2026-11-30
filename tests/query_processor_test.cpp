@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include "mini_lexical_search/domain/query_processor.hpp"
@@ -75,7 +76,7 @@ int main() {
             for (std::size_t i = 0; i < postings.size(); ++i) {
                 require((*actual)[i].documentId == postings[i].documentId &&
                         (*actual)[i].termFrequency == postings[i].termFrequency &&
-                        (*actual)[i].lines == postings[i].lines);
+                        std::ranges::equal((*actual)[i].lines, postings[i].lines));
             }
         }
         require(index.termCount() == before.size());
