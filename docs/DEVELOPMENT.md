@@ -63,8 +63,20 @@ ctest --test-dir build --output-on-failure
 | `/exit`, `/quit` | 종료 |
 
 실행 옵션은 `-h`·`--help`, `-v`·`--version`, `start`와 함께 사용하는 `--no-tui`다.
-CLI는 EOF로도 종료하며, TUI 홈에서는 Ctrl+C를 2초 안에 두 번 눌러야 종료한다. 첫 입력에는 검색창 아래에 `press ctrl-c to exit`를 표시한다. Esc는 결과·명령 출력에서 검색 세션을 지우고 홈으로 복귀하며, 뷰어에서는 검색 상태를 보존해 결과로 복귀한다. 홈과 복구 팝업에서는 무시한다. 검색 결과와 뷰어에서 Ctrl+C는 Esc와 같은 뒤로가기이며, 명령 출력 화면에서는 Ctrl+C로 종료한다.
-TUI와 CLI는 같은 입력 처리를 공유한다. 빈 입력은 무시하고, `/`로 시작하면 명령으로 처리한다. `/search`, `/next`, `/prev`, `/more` 명령은 제거되었으며 알 수 없는 명령으로 처리한다. TUI의 더보기·이전·다음은 버튼 클릭 또는 키보드 선택 후 Space·Enter로만 실행한다. 화면과 입력 규칙은 [TUI 디자인](TUI_DESIGN.md)을 따른다.
+CLI는 EOF로도 종료한다. TUI 동작은 화면에 따라 다르다.
+
+| 화면 | Esc | Ctrl+C |
+| --- | --- | --- |
+| 홈 | 동작 없음 | 첫 입력에 `press ctrl-c to exit` 표시. 2초 안에 두 번 입력하면 종료 |
+| 검색 결과 | 검색 세션을 지우고 홈으로 복귀 | Esc와 동일 |
+| 명령 출력 | 검색 세션을 지우고 홈으로 복귀 | 종료 |
+| 파일 뷰어 | 검색 상태를 보존해 결과로 복귀 | Esc와 동일 |
+| 복구 팝업 | 동작 없음 | — |
+
+TUI와 CLI는 같은 입력 처리를 공유한다. 빈 입력은 무시하고 `/`로 시작하면 명령으로 처리한다.
+제거된 `/search`, `/next`, `/prev`, `/more`는 알 수 없는 명령으로 처리한다.
+TUI의 더보기·이전·다음은 클릭하거나 선택 후 Space·Enter로 실행한다.
+상세 화면과 입력 규칙은 [TUI 디자인](TUI_DESIGN.md)을 참고한다.
 
 ## 구조와 역할
 
@@ -93,7 +105,10 @@ Application은 UI 타입·콘솔 출력에 의존하지 않고, FTXUI는 TUI 타
 문서 ID만 먼저 계산·정렬하고, 방문한 파일의 Posting 행을 커서로 병합한다. 전체 후보의 매칭 행 벡터를 복사하지 않는다.
 파일별 전체 행 수를 계산한 뒤 표시할 원문만 읽고, 펼치기는 직전 바이트 위치에서 이어 읽는다. 방문한 페이지의 원문과 펼친 상태는 세션 동안 캐시한다.
 기존 `QueryProcessor::process`와 Top-K는 독립 알고리즘·테스트용으로 유지하며 실제 UI 검색 경로는 `matchingDocuments`를 사용한다.
-`SearchApplication`은 단일 스레드 계약을 유지한다. TUI는 인덱싱을 worker 스레드에서 실행하는 동안 검색·탐색 명령을 실행하지 않는다. 진행 콜백은 worker 스레드에서 호출되므로 UI를 직접 수정하지 않고, 동기화된 `IndexProgressModel`을 통해 화면에 전달한다.
+
+`SearchApplication`은 단일 스레드 계약을 유지한다.
+TUI가 worker 스레드에서 인덱싱하는 동안 검색·탐색 명령은 실행하지 않는다.
+worker에서 호출하는 진행 콜백은 동기화된 `IndexProgressModel`을 통해 화면에 전달한다.
 
 ## 핵심 동작과 주의 사항
 
@@ -117,11 +132,16 @@ Application은 UI 타입·콘솔 출력에 의존하지 않고, FTXUI는 TUI 타
 `.data/`에 쓰기 권한이 필요하다. 강제 종료 후 `index.bin.tmp` 디렉터리가 남으면
 실행 중인 저장 작업이 없는지 확인하고 제거한 뒤 재시도한다.
 
-공통 명령 처리의 선택적 `CommandFeedback`은 화면 종류·`SearchPage`·실행 검색어·경과 시간을 전달한다. TUI는 CLI 결과 문자열을 파싱하지 않으며, 버튼은 `navigate`에 파일 경로를 그대로 전달한다. 일반 명령·오류는 기존 텍스트 출력을 사용한다.
+공통 명령 처리의 선택적 `CommandFeedback`은 화면 종류·`SearchPage`·실행 검색어·경과 시간을 전달한다.
+TUI는 이 정보를 사용하며, 버튼은 파일 경로를 `navigate`에 그대로 전달한다.
+일반 명령과 오류는 텍스트로 출력한다.
 
-`SimpleTokenizer::tokenizeWithOffsets`는 정규화 토큰과 원문의 UTF-8 바이트 범위 `[begin, end)`를 반환한다. 기존 `tokenize`와 스캐너를 공유하지만 인덱싱 경로에 위치 벡터를 만들지 않는다.
+`SimpleTokenizer::tokenizeWithOffsets`는 정규화 토큰과 원문의 UTF-8 바이트 범위
+`[begin, end)`를 반환한다. 기존 `tokenize`와 스캐너를 공유하며,
+인덱싱 중에는 위치 벡터를 만들지 않는다.
 
-TUI의 `ResultView`는 홈·검색·명령 출력 상태와 행 키(파일 경로·원본 줄 번호), 발췌·스크롤을 관리한다. 현재 `Terminal::Size()`로 리사이즈를 반영하며 FTXUI 화면은 결과 모델을 렌더링하고 마우스·키보드 이벤트를 전달한다.
+TUI의 `ResultView`는 홈·검색·명령 출력 상태, 행 키(파일 경로·원본 줄 번호), 발췌와 스크롤을 관리한다.
+`Terminal::Size()`로 리사이즈를 반영한다. FTXUI는 결과 모델을 렌더링하고 마우스·키보드 이벤트를 전달한다.
 
 `SearchApplication::readFile(relativePath)`은 현재 페이지의 파일을 다시 읽어
 원본 순서대로 줄 문자열을 반환한다. 페이지 밖 경로나 열기·읽기 실패는 예외로 전달하며,
