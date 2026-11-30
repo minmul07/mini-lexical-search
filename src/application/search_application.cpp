@@ -54,7 +54,7 @@ void SearchApplication::requireReady() const {
 IndexUpdate SearchApplication::index(const std::filesystem::path& directory,
                                       const IndexProgressCallback& progress) {
     clearSearch();
-    treeRanks_.clear();
+    documents_.clear();
     requireReady();
     try {
         const auto notify = [&](const IndexProgress& event) {
@@ -113,7 +113,7 @@ IndexUpdate SearchApplication::index(const std::filesystem::path& directory,
 IndexUpdate SearchApplication::rebuildIndex(const std::filesystem::path& directory,
                                             const IndexProgressCallback& progress) {
     clearSearch();
-    treeRanks_.clear();
+    documents_.clear();
     IndexSnapshot rebuilt;
     try {
         const auto notify = [&](const IndexProgress& event) {

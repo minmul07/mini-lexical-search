@@ -56,15 +56,12 @@ std::string treeKey(const std::string& path) {
     return key;
 }
 
-std::unordered_map<DocumentId, std::size_t> rankByTree(const std::vector<Document>& documents) {
-    std::vector<std::pair<std::string, DocumentId>> keys;
+std::vector<std::pair<std::string, const Document*>> byTree(const std::vector<Document>& documents) {
+    std::vector<std::pair<std::string, const Document*>> keys;
     keys.reserve(documents.size());
-    for (const auto& document : documents) keys.emplace_back(treeKey(document.path), document.id);
+    for (const auto& document : documents) keys.emplace_back(treeKey(document.path), &document);
     std::sort(keys.begin(), keys.end());
-    std::unordered_map<DocumentId, std::size_t> ranks;
-    ranks.reserve(keys.size());
-    for (std::size_t rank = 0; rank < keys.size(); ++rank) ranks.emplace(keys[rank].second, rank);
-    return ranks;
+    return keys;
 }
 
 struct FileState {
@@ -119,12 +116,19 @@ void SearchApplication::startSearch(const std::string& text) {
     requireReady();
     const auto query = parseQuery(text, tokenizer_);
     const auto ids = QueryProcessor{}.matchingDocuments(query, snapshot_.index);
-    std::unordered_map<DocumentId, const Document*> documents;
-    for (const auto& document : snapshot_.documents) documents.emplace(document.id, &document);
-    if (treeRanks_.empty()) treeRanks_ = rankByTree(snapshot_.documents);
+    if (documents_.empty()) {
+        const auto ordered = byTree(snapshot_.documents);
+        documents_.reserve(ordered.size());
+        for (std::size_t rank = 0; rank < ordered.size(); ++rank) {
+            documents_.emplace(ordered[rank].second->id, DocumentEntry{rank, ordered[rank].second});
+        }
+    }
     std::vector<std::pair<std::size_t, const Document*>> ranked;
     ranked.reserve(ids.size());
-    for (const auto id : ids) ranked.emplace_back(treeRanks_.at(id), documents.at(id));
+    for (const auto id : ids) {
+        const auto& entry = documents_.at(id);
+        ranked.emplace_back(entry.treeRank, entry.document);
+    }
     std::sort(ranked.begin(), ranked.end());
     std::vector<const Document*> ordered;
     ordered.reserve(ranked.size());

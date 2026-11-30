@@ -110,8 +110,13 @@ private:
 
     std::filesystem::path snapshotPath_;
     IndexSnapshot snapshot_;
-    // 문서 ID별 트리 순서. snapshot_을 바꾸는 index·rebuildIndex에서 비우고 다음 검색에서 만든다.
-    std::unordered_map<DocumentId, std::size_t> treeRanks_;
+    // 문서 ID별 트리 순서와 snapshot_ 안의 문서. snapshot_을 바꾸는 index·rebuildIndex에서 비우고
+    // 다음 검색에서 만든다.
+    struct DocumentEntry {
+        std::size_t treeRank;
+        const Document* document;
+    };
+    std::unordered_map<DocumentId, DocumentEntry> documents_;
     SimpleTokenizer tokenizer_;
     bool ready_ = true;
     std::string loadError_;
