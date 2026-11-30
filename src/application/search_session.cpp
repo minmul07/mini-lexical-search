@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -20,20 +21,20 @@ namespace {
 // Merge sorted posting lines without copying their contents. Positions advance together
 // for duplicate numbers, including a row that matches several distinct query terms.
 struct LineCursor {
-    std::vector<const std::vector<std::uint32_t>*> lists;
+    std::vector<std::span<const std::uint32_t>> lists;
     std::vector<std::size_t> positions;
 
     std::uint32_t next() {
         std::uint32_t number = 0;
         for (std::size_t i = 0; i < lists.size(); ++i) {
-            if (positions[i] < lists[i]->size()) {
-                const auto candidate = (*lists[i])[positions[i]];
+            if (positions[i] < lists[i].size()) {
+                const auto candidate = lists[i][positions[i]];
                 if (number == 0 || candidate < number) number = candidate;
             }
         }
         if (number != 0) {
             for (std::size_t i = 0; i < lists.size(); ++i) {
-                if (positions[i] < lists[i]->size() && (*lists[i])[positions[i]] == number) {
+                if (positions[i] < lists[i].size() && lists[i][positions[i]] == number) {
                     ++positions[i];
                 }
             }
@@ -42,25 +43,26 @@ struct LineCursor {
     }
 };
 
-bool byteLess(const std::string& left, const std::string& right) {
-    return std::lexicographical_compare(left.begin(), left.end(), right.begin(), right.end(),
-        [](unsigned char a, unsigned char b) { return a < b; });
+// Tree order as a byte-comparable key: each component is a directory (0) or file (1) flag,
+// its name, and a 0 terminator. Directories sort before files at each parent, and a name
+// sorts before longer names it prefixes, matching a component-wise unsigned byte compare.
+std::string treeKey(const std::string& path) {
+    const std::filesystem::path parts(path);
+    std::string key;
+    for (auto part = parts.begin(); part != parts.end(); ++part) {
+        key += std::next(part) == parts.end() ? '\1' : '\0';
+        key += part->generic_string();
+        key += '\0';
+    }
+    return key;
 }
 
-// Compare components with directories before files at each parent, rather than
-// sorting the complete path string (where a root file could precede a directory).
-bool treeLess(const Document* left, const Document* right) {
-    const std::filesystem::path a(left->path), b(right->path);
-    auto x = a.begin(), y = b.begin();
-    while (x != a.end() && y != b.end()) {
-        auto nx = std::next(x), ny = std::next(y);
-        const bool dirX = nx != a.end(), dirY = ny != b.end();
-        if (dirX != dirY) return dirX;
-        if (*x != *y) return byteLess(x->generic_string(), y->generic_string());
-        x = nx;
-        y = ny;
-    }
-    return false;
+std::vector<std::pair<std::string, const Document*>> byTree(const std::vector<Document>& documents) {
+    std::vector<std::pair<std::string, const Document*>> keys;
+    keys.reserve(documents.size());
+    for (const auto& document : documents) keys.emplace_back(treeKey(document.path), &document);
+    std::sort(keys.begin(), keys.end());
+    return keys;
 }
 
 struct FileState {
@@ -115,12 +117,23 @@ void SearchApplication::startSearch(const std::string& text) {
     requireReady();
     const auto query = parseQuery(text, tokenizer_);
     const auto ids = QueryProcessor{}.matchingDocuments(query, snapshot_.index);
-    std::unordered_map<DocumentId, const Document*> documents;
-    for (const auto& document : snapshot_.documents) documents.emplace(document.id, &document);
+    if (documents_.empty()) {
+        const auto ordered = byTree(snapshot_.documents);
+        documents_.reserve(ordered.size());
+        for (std::size_t rank = 0; rank < ordered.size(); ++rank) {
+            documents_.emplace(ordered[rank].second->id, DocumentEntry{rank, ordered[rank].second});
+        }
+    }
+    std::vector<std::pair<std::size_t, const Document*>> ranked;
+    ranked.reserve(ids.size());
+    for (const auto id : ids) {
+        const auto& entry = documents_.at(id);
+        ranked.emplace_back(entry.treeRank, entry.document);
+    }
+    std::sort(ranked.begin(), ranked.end());
     std::vector<const Document*> ordered;
-    ordered.reserve(ids.size());
-    for (const auto id : ids) ordered.push_back(documents.at(id));
-    std::sort(ordered.begin(), ordered.end(), treeLess);
+    ordered.reserve(ranked.size());
+    for (const auto& [rank, document] : ranked) ordered.push_back(document);
     auto session = std::make_unique<Session>();
     session->files.reserve(ordered.size());
     for (const auto* document : ordered) {
@@ -133,8 +146,8 @@ void SearchApplication::startSearch(const std::string& text) {
             if (!list) continue;
             const auto posting = std::lower_bound(list->begin(), list->end(), document->id,
                 [](const Posting& item, DocumentId id) { return item.documentId < id; });
-            if (posting != list->end() && posting->documentId == document->id) {
-                file.cursor.lists.push_back(&posting->lines);
+            if (posting != list->end() && (*posting).documentId == document->id) {
+                file.cursor.lists.push_back((*posting).lines);
                 file.cursor.positions.push_back(0);
             }
         }

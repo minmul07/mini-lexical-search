@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -29,6 +30,18 @@ void requireFailure(Operation operation, const std::string& message) {
     require(failed, message);
 }
 
+struct PostingInput {
+    mini_lexical_search::DocumentId documentId;
+    std::uint32_t termFrequency;
+    std::vector<std::uint32_t> lines;
+};
+
+PostingList postingList(const std::vector<PostingInput>& postings) {
+    PostingList list;
+    for (const auto& posting : postings) list.append(posting.documentId, posting.termFrequency, posting.lines);
+    return list;
+}
+
 void requireSameIndex(const InvertedIndex& actual, const InvertedIndex& expected,
                       const std::string& message) {
     require(actual.termCount() == expected.termCount(), message);
@@ -38,7 +51,7 @@ void requireSameIndex(const InvertedIndex& actual, const InvertedIndex& expected
         for (std::size_t i = 0; i < postings.size(); ++i) {
             require((*found)[i].documentId == postings[i].documentId &&
                         (*found)[i].termFrequency == postings[i].termFrequency &&
-                        (*found)[i].lines == postings[i].lines,
+                        std::ranges::equal((*found)[i].lines, postings[i].lines),
                     message);
         }
     }
@@ -128,7 +141,7 @@ int main() {
         require(postings != nullptr && postings->size() == 1, "posting list size failed");
         require((*postings)[0].termFrequency == 5,
                 "termFrequency must count every occurrence");
-        require((*postings)[0].lines == std::vector<std::uint32_t>{1, 2},
+        require(std::ranges::equal((*postings)[0].lines, std::vector<std::uint32_t>{1, 2}),
                 "lines must be unique and ascending");
 
         // Out-of-order lines stay sorted and unique.
@@ -137,7 +150,7 @@ int main() {
         index.add("term", 2, 3);
         index.add("term", 2, 5);
         const auto* ordered = index.find("term");
-        require((*ordered)[0].lines == std::vector<std::uint32_t>{3, 5, 7},
+        require(std::ranges::equal((*ordered)[0].lines, std::vector<std::uint32_t>{3, 5, 7}),
                 "lines must stay sorted");
 
         // Posting lists stay ordered by document and reuse existing postings.
@@ -180,20 +193,20 @@ int main() {
         // fromPostings validates the persisted invariants.
         using Postings = std::unordered_map<std::string, PostingList>;
         const auto valid = InvertedIndex::fromPostings(
-            Postings{{"a", {{0, 2, {1, 3}}}}});
+            Postings{{"a", postingList({{0, 2, {1, 3}}})}});
         require(valid.find("a") != nullptr && valid.postingCount() == 1,
                 "valid postings must load");
         for (const auto& entry : std::vector<std::pair<std::string, Postings>>{
-                 {"empty term", {{"", {{0, 1, {1}}}}}},
+                 {"empty term", {{"", postingList({{0, 1, {1}}})}}},
                  {"empty posting list", {{"a", {}}}},
-                 {"zero term frequency", {{"a", {{0, 0, {}}}}}},
-                 {"empty lines", {{"a", {{0, 1, {}}}}}},
-                 {"term frequency below line count", {{"a", {{0, 1, {1, 2}}}}}},
-                 {"line zero", {{"a", {{0, 1, {0}}}}}},
-                 {"unsorted lines", {{"a", {{0, 2, {2, 1}}}}}},
-                 {"duplicate lines", {{"a", {{0, 2, {1, 1}}}}}},
-                 {"unsorted documents", {{"a", {{1, 1, {1}}, {0, 1, {1}}}}}},
-                 {"duplicate documents", {{"a", {{0, 2, {1}}, {0, 2, {1}}}}}},
+                 {"zero term frequency", {{"a", postingList({{0, 0, {}}})}}},
+                 {"empty lines", {{"a", postingList({{0, 1, {}}})}}},
+                 {"term frequency below line count", {{"a", postingList({{0, 1, {1, 2}}})}}},
+                 {"line zero", {{"a", postingList({{0, 1, {0}}})}}},
+                 {"unsorted lines", {{"a", postingList({{0, 2, {2, 1}}})}}},
+                 {"duplicate lines", {{"a", postingList({{0, 2, {1, 1}}})}}},
+                 {"unsorted documents", {{"a", postingList({{1, 1, {1}}, {0, 1, {1}}})}}},
+                 {"duplicate documents", {{"a", postingList({{0, 2, {1}}, {0, 2, {1}}})}}},
              }) {
             requireFailure([&] { InvertedIndex::fromPostings(entry.second); },
                            entry.first + " must be rejected");

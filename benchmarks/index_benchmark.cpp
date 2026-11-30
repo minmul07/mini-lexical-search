@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <iomanip>
@@ -40,7 +41,7 @@ int main(int argc, char** argv) {
                 for (std::size_t i = 0; i < postings.size(); ++i) {
                     if (postings[i].documentId != (*actual)[i].documentId ||
                         postings[i].termFrequency != (*actual)[i].termFrequency ||
-                        postings[i].lines != (*actual)[i].lines) throw std::runtime_error("posting content differs");
+                        !std::ranges::equal(postings[i].lines, (*actual)[i].lines)) throw std::runtime_error("posting content differs");
                     lines += postings[i].lines.size();
                 }
             }

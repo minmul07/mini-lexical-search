@@ -1,16 +1,43 @@
 #include "mini_lexical_search/domain/inverted_index.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace mini_lexical_search {
 namespace {
 
-bool byDocument(const Posting& posting, DocumentId documentId) {
-    return posting.documentId < documentId;
+constexpr auto byDocument = [](const auto& entry, DocumentId documentId) {
+    return entry.documentId < documentId;
+};
+
+std::uint32_t lineOffset(std::size_t offset) {
+    if (offset > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::length_error("too many line numbers for one term");
+    }
+    return static_cast<std::uint32_t>(offset);
 }
 
 }  // namespace
+
+void PostingList::append(DocumentId documentId, std::uint32_t termFrequency,
+                         std::span<const std::uint32_t> lines) {
+    const auto end = lineOffset(lines_.size() + lines.size());
+    lines_.insert(lines_.end(), lines.begin(), lines.end());
+    entries_.push_back({documentId, termFrequency, end});
+}
+
+void PostingList::reserve(std::size_t postings, std::size_t lines) {
+    entries_.reserve(postings);
+    lines_.reserve(lines);
+}
+
+Posting PostingList::operator[](std::size_t index) const {
+    const auto& entry = entries_[index];
+    const auto begin = lineBegin(index);
+    return {entry.documentId, entry.termFrequency,
+            std::span<const std::uint32_t>(lines_.data() + begin, entry.lineEnd - begin)};
+}
 
 void InvertedIndex::add(const std::string& term,
                         DocumentId documentId,
@@ -21,41 +48,65 @@ void InvertedIndex::add(const std::string& term,
     if (line == 0) {
         throw std::invalid_argument("line numbers start at 1");
     }
-    auto& postings = postings_[term];
-    const auto posting = std::lower_bound(postings.begin(), postings.end(), documentId, byDocument);
-    if (posting == postings.end() || posting->documentId != documentId) {
-        postings.insert(posting, Posting{documentId, 1, {line}});
+    auto& list = postings_[term];
+    auto& entries = list.entries_;
+    auto& lines = list.lines_;
+    // 문서를 ID 순서로 토큰화하면 항상 마지막 posting의 끝에 추가된다.
+    if (!entries.empty() && entries.back().documentId == documentId && lines.back() < line) {
+        ++entries.back().termFrequency;
+        lines.push_back(line);
+        ++entries.back().lineEnd;
         return;
     }
-    ++posting->termFrequency;
-    if (posting->lines.empty() || posting->lines.back() < line) {
-        posting->lines.push_back(line);
-    } else if (posting->lines.back() > line) {
-        const auto position =
-            std::lower_bound(posting->lines.begin(), posting->lines.end(), line);
-        if (position == posting->lines.end() || *position != line) {
-            posting->lines.insert(position, line);
-        }
+    if (entries.empty() || entries.back().documentId < documentId) {
+        lines.push_back(line);
+        entries.push_back({documentId, 1, lineOffset(lines.size())});
+        return;
     }
+
+    const auto entry = std::lower_bound(entries.begin(), entries.end(), documentId,
+                                        byDocument);
+    const auto index = static_cast<std::size_t>(entry - entries.begin());
+    const auto begin = lines.begin() + static_cast<std::ptrdiff_t>(list.lineBegin(index));
+    std::vector<std::uint32_t>::iterator position;
+    if (entry != entries.end() && entry->documentId == documentId) {
+        ++entry->termFrequency;
+        const auto end = lines.begin() + entry->lineEnd;
+        position = std::lower_bound(begin, end, line);
+        if (position != end && *position == line) return;
+    } else {
+        entries.insert(entry, {documentId, 1, lineOffset(list.lineBegin(index))});
+        position = begin;
+    }
+    lineOffset(lines.size() + 1);
+    lines.insert(position, line);
+    for (auto i = index; i < entries.size(); ++i) ++entries[i].lineEnd;
 }
 
 void InvertedIndex::removeDocument(DocumentId documentId) {
-    for (auto entry = postings_.begin(); entry != postings_.end();) {
-        auto& postings = entry->second;
-        const auto posting =
-            std::lower_bound(postings.begin(), postings.end(), documentId, byDocument);
-        if (posting != postings.end() && posting->documentId == documentId) {
-            postings.erase(posting);
+    for (auto item = postings_.begin(); item != postings_.end();) {
+        auto& list = item->second;
+        auto& entries = list.entries_;
+        const auto entry = std::lower_bound(entries.begin(), entries.end(), documentId,
+                                            byDocument);
+        if (entry != entries.end() && entry->documentId == documentId) {
+            const auto index = static_cast<std::size_t>(entry - entries.begin());
+            const auto begin = list.lineBegin(index);
+            const auto removed = entry->lineEnd - begin;
+            list.lines_.erase(list.lines_.begin() + static_cast<std::ptrdiff_t>(begin),
+                              list.lines_.begin() + entry->lineEnd);
+            entries.erase(entry);
+            for (auto i = index; i < entries.size(); ++i) entries[i].lineEnd -= removed;
         }
-        if (postings.empty()) {
-            entry = postings_.erase(entry);
+        if (entries.empty()) {
+            item = postings_.erase(item);
         } else {
-            ++entry;
+            ++item;
         }
     }
 }
 
-void InvertedIndex::merge(const InvertedIndex& other) {
+void InvertedIndex::merge(InvertedIndex other) {
     // 변경 전에 모든 term을 검사한다. 뒤쪽 term에서 충돌이 발생해도
     // 앞쪽 term이 일부만 병합된 상태로 남아서는 안 된다.
     for (const auto& [term, source] : other.postings_) {
@@ -63,13 +114,13 @@ void InvertedIndex::merge(const InvertedIndex& other) {
         if (found == postings_.end()) {
             continue;
         }
-        const auto& target = found->second;
+        const auto& target = found->second.entries_;
         std::size_t left = 0;
         std::size_t right = 0;
-        while (left < target.size() && right < source.size()) {
-            if (target[left].documentId < source[right].documentId) {
+        while (left < target.size() && right < source.entries_.size()) {
+            if (target[left].documentId < source.entries_[right].documentId) {
                 ++left;
-            } else if (target[left].documentId > source[right].documentId) {
+            } else if (target[left].documentId > source.entries_[right].documentId) {
                 ++right;
             } else {
                 throw std::runtime_error("duplicate posting for document " +
@@ -79,38 +130,26 @@ void InvertedIndex::merge(const InvertedIndex& other) {
         }
     }
 
-    for (const auto& entry : other.postings_) {
-        const auto& term = entry.first;
-        const auto& source = entry.second;
+    for (auto& [term, source] : other.postings_) {
         if (source.empty()) {
             continue;
         }
         const auto found = postings_.find(term);
         if (found == postings_.end()) {
-            postings_.emplace(term, source);
+            postings_.emplace(term, std::move(source));
             continue;
         }
         auto& target = found->second;
         PostingList merged;
-        merged.reserve(target.size() + source.size());
+        merged.entries_.reserve(target.size() + source.size());
+        merged.lines_.reserve(target.lines_.size() + source.lines_.size());
         std::size_t left = 0;
         std::size_t right = 0;
-        while (left < target.size() && right < source.size()) {
-            const auto& posting = target[left];
-            const auto& incoming = source[right];
-            if (posting.documentId < incoming.documentId) {
-                merged.push_back(posting);
-                ++left;
-            } else {
-                merged.push_back(incoming);
-                ++right;
-            }
-        }
-        while (left < target.size()) {
-            merged.push_back(target[left++]);
-        }
-        while (right < source.size()) {
-            merged.push_back(source[right++]);
+        while (left < target.size() || right < source.size()) {
+            const bool takeLeft = right == source.size() ||
+                (left < target.size() && target.entries_[left].documentId < source.entries_[right].documentId);
+            const auto posting = takeLeft ? target[left++] : source[right++];
+            merged.append(posting.documentId, posting.termFrequency, posting.lines);
         }
         target = std::move(merged);
     }

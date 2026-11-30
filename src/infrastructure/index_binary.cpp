@@ -353,27 +353,41 @@ IndexSnapshot loadIndexSnapshot(const std::filesystem::path& input) {
     const auto termCount = reader.boundedCount(reader.varUint32(), kTermHeaderSize, "term");
     std::unordered_map<std::string, PostingList> postings;
     postings.reserve(termCount);
+    // 검색어 하나를 재사용하는 버퍼에 풀어 둔 뒤 정확한 크기로 한 번에 복사한다.
+    struct Header {
+        DocumentId documentId;
+        std::uint32_t termFrequency;
+        std::size_t lineEnd;
+    };
+    std::vector<Header> headers;
+    std::vector<std::uint32_t> lines;
     for (std::size_t i = 0; i < termCount; ++i) {
         auto term = reader.string();
         const auto postingCount =
             reader.boundedCount(reader.varUint32(), kPostingHeaderSize, "posting");
-        PostingList list;
-        list.reserve(postingCount);
+        headers.clear();
+        lines.clear();
         std::uint32_t previousDocument = 0;
         for (std::size_t j = 0; j < postingCount; ++j) {
-            Posting posting;
-            posting.documentId = reader.delta(previousDocument, j == 0);
-            previousDocument = posting.documentId;
-            posting.termFrequency = reader.varUint32();
+            const auto documentId = reader.delta(previousDocument, j == 0);
+            previousDocument = documentId;
+            const auto termFrequency = reader.varUint32();
             const auto lineCount = reader.boundedCount(reader.varUint32(), 1, "line");
-            posting.lines.reserve(lineCount);
             std::uint32_t previousLine = 0;
             for (std::size_t k = 0; k < lineCount; ++k) {
                 const auto line = reader.delta(previousLine, false);
-                posting.lines.push_back(line);
+                lines.push_back(line);
                 previousLine = line;
             }
-            list.push_back(std::move(posting));
+            headers.push_back({documentId, termFrequency, lines.size()});
+        }
+        PostingList list;
+        list.reserve(headers.size(), lines.size());
+        std::size_t lineBegin = 0;
+        for (const auto& header : headers) {
+            list.append(header.documentId, header.termFrequency,
+                        std::span<const std::uint32_t>(lines).subspan(lineBegin, header.lineEnd - lineBegin));
+            lineBegin = header.lineEnd;
         }
         if (!postings.emplace(std::move(term), std::move(list)).second) {
             reader.fail("duplicate term");

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "mini_lexical_search/infrastructure/index_storage.hpp"
 #include <chrono>
 #include <cstdint>
@@ -153,10 +154,10 @@ int main(int argc, char* argv[]) {
         require(structure != nullptr && structure->size() == 2,
                 "자료구조 must be indexed for both documents");
         require((*structure)[0].documentId == 0 && (*structure)[0].termFrequency == 3 &&
-                    (*structure)[0].lines == std::vector<std::uint32_t>{1, 2},
+                    std::ranges::equal((*structure)[0].lines, std::vector<std::uint32_t>{1, 2}),
                 "first document posting failed");
         require((*structure)[1].documentId == 1 && (*structure)[1].termFrequency == 1 &&
-                    (*structure)[1].lines == std::vector<std::uint32_t>{1},
+                    std::ranges::equal((*structure)[1].lines, std::vector<std::uint32_t>{1}),
                 "second document posting failed");
         require(snapshot.index.find("알고리즘") != nullptr, "알고리즘 must be indexed");
 
@@ -172,7 +173,7 @@ int main(int argc, char* argv[]) {
         const auto* reloadedStructure = reloaded.index.find("자료구조");
         require(reloadedStructure != nullptr && reloadedStructure->size() == 2 &&
                     (*reloadedStructure)[0].termFrequency == 3 &&
-                    (*reloadedStructure)[1].lines == std::vector<std::uint32_t>{1},
+                    std::ranges::equal((*reloadedStructure)[1].lines, std::vector<std::uint32_t>{1}),
                 "reload must preserve postings");
 
         // v4 stores the hash and postings without the file state.
@@ -197,8 +198,9 @@ int main(int argc, char* argv[]) {
         require(migration.metadata.notUpdated == 1 && migration.tokens.documents == 0 &&
                     read(legacyPath)[4] == 5 && legacy.documents[0].fileState &&
                     legacy.documents[0].id == 42 && legacy.documents[0].tokenCount == 1 &&
-                    legacy.index.find("a") && legacy.index.find("a")->front().lines ==
-                        std::vector<std::uint32_t>{1},
+                    legacy.index.find("a") &&
+                    std::ranges::equal(legacy.index.find("a")->front().lines,
+                                       std::vector<std::uint32_t>{1}),
                 "v4 migration must save file state and preserve indexed content");
 
         // The serialized binary format is deterministic.
@@ -271,7 +273,7 @@ int main(int argc, char* argv[]) {
         structure = snapshot.index.find("자료구조");
         require(structure != nullptr && structure->size() == 2 &&
                     (*structure)[0].documentId == 0 && (*structure)[0].termFrequency == 1 &&
-                    (*structure)[0].lines == std::vector<std::uint32_t>{1},
+                    std::ranges::equal((*structure)[0].lines, std::vector<std::uint32_t>{1}),
                 "old postings of the edited document must be discarded");
         const auto* changed = snapshot.index.find("변경");
         require(changed != nullptr && changed->size() == 1 && (*changed)[0].documentId == 0,
@@ -540,7 +542,7 @@ int main(int argc, char* argv[]) {
             const auto* list = decodedGaps.index.find(term);
             require(list && list->size() == 3 && list->back().documentId == 0xffffffffu &&
                         list->front().documentId == 0 && (*list)[1].documentId == 300 &&
-                        (*list)[1].lines == std::vector<std::uint32_t>{1000, 1002, 1003, 0xffffffffu},
+                        std::ranges::equal((*list)[1].lines, std::vector<std::uint32_t>{1000, 1002, 1003, 0xffffffffu}),
                     "delta reset or sparse round trip failed");
         }
         auto overflowLine = snapshotHeader(1);

@@ -153,6 +153,20 @@ Linux `/proc/self/status`의 VmHWM으로 로드 후·첫 페이지 후·전체 �
 
 흔한 검색어·희귀 검색어·다수 작은 파일·긴 단일 파일에서 실행하며 결과는 [검색 성능 기록](SEARCH_BENCHMARK.md)에 남긴다.
 
+## 마일스톤 벤치마크
+
+issue #20의 커밋별 인덱싱·검색 비교는 다음 명령으로 재현한다.
+
+```bash
+benchmarks/milestones/run.sh
+python3 benchmarks/milestones/summarize.py benchmarks/milestones/results/raw.csv \
+    > benchmarks/milestones/results/summary.csv
+```
+
+`run.sh`는 각 커밋을 `build/milestones/`에 빌드하고 경우마다 별도 프로세스로 3회 실행한다.
+문서 수에 따른 변화(`scale`)와 7회 재측정(`recheck`)은 따로 지정해 실행한다.
+측정 방법과 결과는 [마일스톤 벤치마크](BENCHMARK.md)에 남긴다.
+
 ## 테스트 시 사용한 데이터
 
 테스트에는 [미국 연방법전 제1편~제54편](https://uscode.house.gov/download.html)의 텍스트 데이터를 사용한다.

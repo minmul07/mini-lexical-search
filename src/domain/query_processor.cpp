@@ -12,7 +12,8 @@ namespace mini_lexical_search {
 namespace {
 
 SearchCandidate candidate(const Posting& posting) {
-    return {posting.documentId, static_cast<double>(posting.termFrequency), posting.lines};
+    return {posting.documentId, static_cast<double>(posting.termFrequency),
+            {posting.lines.begin(), posting.lines.end()}};
 }
 
 std::vector<SearchCandidate> mergeCandidates(const std::vector<SearchCandidate>& left,
